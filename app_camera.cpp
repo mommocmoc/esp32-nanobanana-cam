@@ -1,4 +1,6 @@
 #include "app_camera.h"
+
+#include <driver/gpio.h>
 #include "img_converters.h"
 
 /* OV5640 / OV2640 24pin FPC 핀맵 (ESP32-S3-Touch-LCD-2) */
@@ -231,6 +233,21 @@ bool app_camera_init(void) {
 }
 
 bool app_camera_is_ready(void) { return s_ready; }
+
+void app_camera_sleep(void) {
+  s_ready = false;
+  esp_camera_deinit();
+
+  /*
+   * PWDN 을 HIGH 로 두면 센서가 파워다운으로 들어간다.
+   * 딥슬립 중에는 핀 상태가 유지되지 않으므로 잠금까지 걸어둔다.
+   * (잠금 해제는 bsp_power_init() 이 부팅 때 한다)
+   */
+  pinMode(PWDN_GPIO_NUM, OUTPUT);
+  digitalWrite(PWDN_GPIO_NUM, HIGH);
+  gpio_hold_en((gpio_num_t)PWDN_GPIO_NUM);
+  Serial.println("[CAM] powered down");
+}
 
 bool app_camera_get_frame(cam_frame_t *out) {
   if (!s_ready || out == NULL) return false;

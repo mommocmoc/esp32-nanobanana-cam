@@ -3,6 +3,7 @@
 
 #include <Arduino_GFX_Library.h>
 #include <Wire.h>
+#include <driver/gpio.h>
 #include "bsp_cst816.h"
 
 #define LCD_LEDC_FREQ      5000
@@ -28,6 +29,7 @@ static Arduino_GFX *gfx = new Arduino_ST7789(
   bus, BSP_PIN_LCD_RST, BSP_LCD_ROTATION, true /* IPS */,
   LCD_PANEL_W, LCD_PANEL_H);
 
+static uint8_t s_backlight = 0;
 static SemaphoreHandle_t s_lvgl_mux = NULL;
 static lv_disp_draw_buf_t s_draw_buf;
 static lv_disp_drv_t s_disp_drv;
@@ -73,8 +75,30 @@ static void touch_read_cb(lv_indev_drv_t *drv, lv_indev_data_t *data) {
 
 void bsp_display_set_backlight(uint8_t percent) {
   if (percent > 100) percent = 100;
+  s_backlight = percent;
   const uint32_t duty = ((1 << LCD_LEDC_RES_BIT) - 1) * percent / 100;
   ledcWrite(BSP_PIN_LCD_BL, duty);
+}
+
+uint8_t bsp_display_get_backlight(void) { return s_backlight; }
+
+void bsp_display_sleep(void) {
+  bsp_display_set_backlight(0);
+
+  if (bsp_spi_lock(-1)) {
+    gfx->displayOff();  /* ST7789 SLPIN - 패널 자체를 재운다 */
+    bsp_spi_unlock();
+  }
+
+  /*
+   * 딥슬립에 들어가면 LEDC 가 멈춰 BL 핀이 뜬 채로 남는다. 그대로 두면
+   * 백라이트가 희미하게 되살아나므로 LOW 로 고정하고 잠금까지 건다.
+   * (잠금은 부팅 시 bsp_power_init() 이 풀어준다 - 안 풀면 화면이 안 켜진다)
+   */
+  ledcDetach(BSP_PIN_LCD_BL);
+  pinMode(BSP_PIN_LCD_BL, OUTPUT);
+  digitalWrite(BSP_PIN_LCD_BL, LOW);
+  gpio_hold_en((gpio_num_t)BSP_PIN_LCD_BL);
 }
 
 static void lvgl_task(void *arg) {

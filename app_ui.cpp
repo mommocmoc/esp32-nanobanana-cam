@@ -18,22 +18,40 @@
 
 static lv_obj_t *scr_preview = NULL;
 static lv_obj_t *img_preview = NULL;
+
+/*
+ * 정보 패널 - 평소에는 숨어 있다. 라이브 프리뷰를 최대한 크게 보여주는 것이
+ * 이 화면의 목적이라, 항상 떠 있는 글자를 두지 않는다.
+ * 오른쪽 위 i 버튼을 누르면 나타나고 INFO_HIDE_MS 뒤 저절로 사라진다.
+ */
+#define INFO_HIDE_MS 6000
+static lv_obj_t *info_box    = NULL;
 static lv_obj_t *lbl_status  = NULL;
+static lv_obj_t *lbl_ai      = NULL;
+static lv_timer_t *info_timer = NULL;
+
+/* AI 작업 중임을 알리는 작은 스피너 (진행 문구는 정보 패널 안에만 있다) */
+static lv_obj_t *busy_spin   = NULL;
+
+/* 3분할 구도선 (촬영 보조). 기본은 꺼짐 */
+static lv_obj_t *grid_line[4] = { NULL };
+static lv_obj_t *btn_grid = NULL;
+static bool grid_on = false;
 
 /* 스타일 스트립 */
 static lv_obj_t *btn_style[AI_STYLE_MAX] = { NULL };
 static lv_obj_t *img_style[AI_STYLE_MAX] = { NULL };
 static lv_obj_t *lbl_style[AI_STYLE_MAX] = { NULL };
 
-/* AI 배너 / 토스트 (화면 전환과 무관하게 보이도록 top layer 에 만든다) */
-static lv_obj_t *banner = NULL;
-static lv_obj_t *lbl_banner = NULL;
+/* 경고 배너 / 토스트 (화면 전환과 무관하게 보이도록 top layer 에 만든다) */
+static lv_obj_t *alert = NULL;
+static lv_obj_t *lbl_alert = NULL;
 static lv_obj_t *toast = NULL;
 static lv_timer_t *toast_timer = NULL;
 
 static lv_obj_t *scr_gallery = NULL;
 
-static void build_banner(void);
+static void build_alert(void);
 static lv_obj_t *img_photo   = NULL;
 static lv_obj_t *lbl_info    = NULL;
 
@@ -78,6 +96,54 @@ static void on_style_btn(lv_event_t *e) {
   app_style_select(idx);      /* int 대입뿐이라 락이 필요 없다 */
   ui_style_set_selected(idx); /* 이미 LVGL 태스크 안이다 */
   app_core_post(APP_REQ_STYLE_CHANGED);
+}
+
+/* 정보 패널 - 누를 때만 잠깐 보여준다 */
+static void info_hide_cb(lv_timer_t *t) {
+  LV_UNUSED(t);
+  if (info_box) lv_obj_add_flag(info_box, LV_OBJ_FLAG_HIDDEN);
+  info_timer = NULL;  /* one-shot 타이머는 스스로 지워진다 */
+}
+
+static void info_hide_now(void) {
+  if (info_timer) {
+    lv_timer_del(info_timer);
+    info_timer = NULL;
+  }
+  if (info_box) lv_obj_add_flag(info_box, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void on_info_btn(lv_event_t *e) {
+  LV_UNUSED(e);
+  if (info_box == NULL) return;
+
+  if (!lv_obj_has_flag(info_box, LV_OBJ_FLAG_HIDDEN)) {
+    info_hide_now();
+    return;
+  }
+
+  /* 열기 직전에 내용을 새로 받아온다 (SD 여유·사진 수·WiFi 는 계속 변한다) */
+  app_core_post(APP_REQ_STATUS_REFRESH);
+  lv_obj_clear_flag(info_box, LV_OBJ_FLAG_HIDDEN);
+
+  if (info_timer) lv_timer_del(info_timer);
+  info_timer = lv_timer_create(info_hide_cb, INFO_HIDE_MS, NULL);
+  lv_timer_set_repeat_count(info_timer, 1);
+}
+
+/* 3분할 구도선 토글. 켜져 있으면 버튼 색이 바뀐다 */
+static void on_grid_btn(lv_event_t *e) {
+  LV_UNUSED(e);
+  grid_on = !grid_on;
+
+  for (int i = 0; i < 4; i++) {
+    if (!grid_line[i]) continue;
+    if (grid_on) lv_obj_clear_flag(grid_line[i], LV_OBJ_FLAG_HIDDEN);
+    else         lv_obj_add_flag(grid_line[i], LV_OBJ_FLAG_HIDDEN);
+  }
+  if (btn_grid) {
+    lv_obj_set_style_bg_color(btn_grid, lv_color_hex(grid_on ? UI_BUTTER : UI_SKY), 0);
+  }
 }
 
 static void on_shutter(lv_event_t *e) {
@@ -198,6 +264,35 @@ static void build_style_strip(lv_obj_t *parent) {
   ui_style_set_selected(app_style_selected());
 }
 
+/*
+ * 3분할 구도선. 프리뷰 위, 버튼 아래에 깔리도록 이미지 바로 다음에 만든다
+ * (LVGL 은 나중에 만든 객체를 위에 그린다).
+ */
+static void build_grid(lv_obj_t *parent) {
+  const int xs[2] = { BSP_LCD_WIDTH / 3, BSP_LCD_WIDTH * 2 / 3 };
+  const int ys[2] = { BSP_LCD_HEIGHT / 3, BSP_LCD_HEIGHT * 2 / 3 };
+
+  for (int i = 0; i < 4; i++) {
+    const bool vertical = (i < 2);
+
+    lv_obj_t *ln = lv_obj_create(parent);
+    lv_obj_set_size(ln, vertical ? 1 : BSP_LCD_WIDTH, vertical ? BSP_LCD_HEIGHT : 1);
+    lv_obj_set_style_bg_color(ln, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(ln, LV_OPA_60, 0);  /* 꽉 찬 흰 선은 눈을 잡아끈다 */
+    lv_obj_set_style_border_width(ln, 0, 0);
+    lv_obj_set_style_radius(ln, 0, 0);
+    lv_obj_set_style_pad_all(ln, 0, 0);
+    lv_obj_clear_flag(ln, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(ln, LV_OBJ_FLAG_SCROLLABLE);
+
+    if (vertical) lv_obj_align(ln, LV_ALIGN_TOP_LEFT, xs[i], 0);
+    else          lv_obj_align(ln, LV_ALIGN_TOP_LEFT, 0, ys[i - 2]);
+
+    lv_obj_add_flag(ln, LV_OBJ_FLAG_HIDDEN);
+    grid_line[i] = ln;
+  }
+}
+
 static void build_preview_screen(void) {
   scr_preview = lv_obj_create(NULL);
   lv_obj_set_style_bg_color(scr_preview, lv_color_hex(UI_BG), 0);
@@ -206,13 +301,39 @@ static void build_preview_screen(void) {
   img_preview = lv_img_create(scr_preview);
   lv_obj_align(img_preview, LV_ALIGN_CENTER, 0, 0);
 
-  /* 왼쪽은 스타일 스트립이 쓰므로 상태 라벨을 오른쪽으로 밀고 줄바꿈을 허용한다 */
-  lbl_status = lv_label_create(scr_preview);
+  build_grid(scr_preview);  /* 프리뷰 바로 위, 버튼들 아래 */
+
+  /*
+   * 정보 패널. 왼쪽은 스타일 스트립이 쓰므로 오른쪽으로 밀어 둔다.
+   * 평소에는 숨어 있고 i 버튼으로만 나온다.
+   */
+  info_box = lv_obj_create(scr_preview);
+  lv_obj_set_size(info_box, 196, LV_SIZE_CONTENT);
+  lv_obj_align(info_box, LV_ALIGN_TOP_LEFT, 58, 4);
+  lv_obj_set_style_bg_opa(info_box, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(info_box, 0, 0);
+  lv_obj_set_style_pad_all(info_box, 0, 0);
+  lv_obj_set_style_pad_row(info_box, 4, 0);
+  lv_obj_set_flex_flow(info_box, LV_FLEX_FLOW_COLUMN);
+  lv_obj_clear_flag(info_box, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_clear_flag(info_box, LV_OBJ_FLAG_CLICKABLE);
+
+  lbl_status = lv_label_create(info_box);
   style_overlay_label(lbl_status);
   lv_obj_set_width(lbl_status, 190);
   lv_label_set_long_mode(lbl_status, LV_LABEL_LONG_WRAP);
-  lv_obj_align(lbl_status, LV_ALIGN_TOP_LEFT, 58, 4);
   lv_label_set_text(lbl_status, "Starting...");
+
+  lbl_ai = lv_label_create(info_box);
+  style_overlay_label(lbl_ai);
+  lv_obj_set_style_bg_color(lbl_ai, lv_color_hex(UI_MINT), 0);
+  lv_obj_set_style_text_color(lbl_ai, lv_color_hex(UI_INK), 0);
+  lv_obj_set_width(lbl_ai, 190);
+  lv_label_set_long_mode(lbl_ai, LV_LABEL_LONG_WRAP);
+  lv_label_set_text(lbl_ai, "");
+  lv_obj_add_flag(lbl_ai, LV_OBJ_FLAG_HIDDEN);
+
+  lv_obj_add_flag(info_box, LV_OBJ_FLAG_HIDDEN);
 
   /* 셔터 (오른쪽 가운데) - 흰 링 안에 코랄 원 */
   lv_obj_t *btn_shutter = make_round_btn(scr_preview, "", lv_color_white(),
@@ -229,6 +350,26 @@ static void build_preview_screen(void) {
   /* 갤러리 진입 (오른쪽 아래) */
   make_round_btn(scr_preview, LV_SYMBOL_IMAGE, lv_color_hex(UI_SKY),
                  44, LV_ALIGN_BOTTOM_RIGHT, -18, -6, on_open_gallery, NULL);
+
+  /* 오른쪽 위 - 구도선 토글과 정보. 셔터(가운데)보다 위쪽이라 겹치지 않는다 */
+  btn_grid = make_round_btn(scr_preview, "#", lv_color_hex(UI_SKY),
+                            34, LV_ALIGN_TOP_RIGHT, -6, 6, on_grid_btn, NULL);
+  make_round_btn(scr_preview, LV_SYMBOL_LIST, lv_color_hex(UI_SKY),
+                 34, LV_ALIGN_TOP_RIGHT, -44, 6, on_info_btn, NULL);
+
+  /*
+   * AI 작업 중 표시. 문구 없이 스피너만 둔다 - 변환은 1분 넘게 걸리는데
+   * 그동안 큰 배너가 떠 있으면 프리뷰를 계속 가리기 때문이다.
+   */
+  busy_spin = lv_spinner_create(scr_preview, 1000, 60);
+  lv_obj_set_size(busy_spin, 22, 22);
+  lv_obj_align(busy_spin, LV_ALIGN_TOP_RIGHT, -86, 12);
+  lv_obj_set_style_arc_width(busy_spin, 3, LV_PART_MAIN);
+  lv_obj_set_style_arc_width(busy_spin, 3, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_color(busy_spin, lv_color_hex(UI_MINT), LV_PART_INDICATOR);
+  lv_obj_set_style_arc_opa(busy_spin, LV_OPA_30, LV_PART_MAIN);
+  lv_obj_clear_flag(busy_spin, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(busy_spin, LV_OBJ_FLAG_HIDDEN);
 
   build_style_strip(scr_preview);
 }
@@ -266,7 +407,7 @@ static void build_gallery_screen(void) {
 void ui_init(void) {
   build_preview_screen();
   build_gallery_screen();
-  build_banner();
+  build_alert();
   lv_scr_load(scr_preview);
 }
 
@@ -345,47 +486,55 @@ void ui_style_set_selected(int index) {
  * 갤러리로 이동해도 진행 상황이 계속 보이게 한다.
  */
 
-static void build_banner(void) {
-  banner = lv_obj_create(lv_layer_top());
-  lv_obj_set_size(banner, 210, 30);
-  lv_obj_align(banner, LV_ALIGN_TOP_MID, 0, 2);
-  lv_obj_set_style_radius(banner, 15, 0);
-  lv_obj_set_style_bg_color(banner, lv_color_hex(UI_MINT), 0);
-  lv_obj_set_style_bg_opa(banner, LV_OPA_90, 0);
-  lv_obj_set_style_border_width(banner, 0, 0);
-  lv_obj_set_style_pad_all(banner, 0, 0);
-  /* 터치를 가로막지 않아야 한다 - 변환 중에도 촬영/조작이 가능해야 하므로 */
-  lv_obj_clear_flag(banner, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_clear_flag(banner, LV_OBJ_FLAG_SCROLLABLE);
+/*
+ * 상단 중앙 배너. "지금 문제가 있다" 를 알리는 용도로만 쓴다.
+ * (진행 상황은 작은 스피너 + 정보 패널이 맡는다 - 프리뷰를 가리지 않으려고)
+ */
+static void build_alert(void) {
+  alert = lv_obj_create(lv_layer_top());
+  lv_obj_set_size(alert, LV_SIZE_CONTENT, 28);
+  lv_obj_align(alert, LV_ALIGN_TOP_MID, 0, 2);
+  lv_obj_set_style_radius(alert, 14, 0);
+  lv_obj_set_style_bg_color(alert, lv_color_hex(UI_CORAL), 0);
+  lv_obj_set_style_bg_opa(alert, LV_OPA_90, 0);
+  lv_obj_set_style_border_width(alert, 0, 0);
+  lv_obj_set_style_pad_hor(alert, 12, 0);
+  lv_obj_set_style_pad_ver(alert, 0, 0);
+  /* 터치를 가로막지 않아야 한다 - 문제가 떠 있어도 촬영/조작은 계속돼야 하므로 */
+  lv_obj_clear_flag(alert, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_clear_flag(alert, LV_OBJ_FLAG_SCROLLABLE);
 
-  lv_obj_t *sp = lv_spinner_create(banner, 1000, 60);
-  lv_obj_set_size(sp, 20, 20);
-  lv_obj_align(sp, LV_ALIGN_LEFT_MID, 6, 0);
-  lv_obj_set_style_arc_width(sp, 3, LV_PART_MAIN);
-  lv_obj_set_style_arc_width(sp, 3, LV_PART_INDICATOR);
-  lv_obj_set_style_arc_color(sp, lv_color_hex(UI_INK), LV_PART_INDICATOR);
-  lv_obj_set_style_arc_opa(sp, LV_OPA_30, LV_PART_MAIN);
+  lbl_alert = lv_label_create(alert);
+  lv_obj_set_style_text_color(lbl_alert, lv_color_hex(UI_INK), 0);
+  lv_obj_center(lbl_alert);
+  lv_label_set_text(lbl_alert, "");
 
-  lbl_banner = lv_label_create(banner);
-  lv_obj_set_style_text_color(lbl_banner, lv_color_hex(UI_INK), 0);
-  lv_obj_align(lbl_banner, LV_ALIGN_LEFT_MID, 32, 0);
-  lv_label_set_text(lbl_banner, "AI ...");
-
-  lv_obj_add_flag(banner, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(alert, LV_OBJ_FLAG_HIDDEN);
 }
 
-void ui_banner_show(void) {
-  if (banner) lv_obj_clear_flag(banner, LV_OBJ_FLAG_HIDDEN);
+void ui_alert(const char *text) {
+  if (!alert) return;
+  if (text == NULL || text[0] == 0) {
+    lv_obj_add_flag(alert, LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+  lv_label_set_text(lbl_alert, text);
+  lv_obj_clear_flag(alert, LV_OBJ_FLAG_HIDDEN);
 }
 
-void ui_banner_update(const char *text) {
-  if (!banner) return;
-  lv_obj_clear_flag(banner, LV_OBJ_FLAG_HIDDEN);
-  lv_label_set_text(lbl_banner, text);
-}
+void ui_set_ai_text(const char *text) {
+  if (!lbl_ai) return;
+  const bool busy = (text != NULL && text[0] != 0);
 
-void ui_banner_hide(void) {
-  if (banner) lv_obj_add_flag(banner, LV_OBJ_FLAG_HIDDEN);
+  lv_label_set_text(lbl_ai, busy ? text : "");
+  if (busy) lv_obj_clear_flag(lbl_ai, LV_OBJ_FLAG_HIDDEN);
+  else      lv_obj_add_flag(lbl_ai, LV_OBJ_FLAG_HIDDEN);
+
+  /* 진행 문구는 정보 패널 안에만 두고, 밖에서는 작은 스피너로만 알린다 */
+  if (busy_spin) {
+    if (busy) lv_obj_clear_flag(busy_spin, LV_OBJ_FLAG_HIDDEN);
+    else      lv_obj_add_flag(busy_spin, LV_OBJ_FLAG_HIDDEN);
+  }
 }
 
 static void toast_timer_cb(lv_timer_t *t) {

@@ -9,6 +9,7 @@
  *  - 셔터를 누르면 원본을 SD 에 저장하고, AI 스타일이면 백그라운드로 변환 요청
  *  - 변환본은 IMG_0007_S1.JPG 처럼 원본 옆에 저장돼 갤러리에서 나란히 보인다
  *  - 변환 중에도 프리뷰/촬영/스타일 변경/갤러리가 모두 그대로 동작한다
+ *  - BOOT 를 길게 누르거나 3분간 안 만지면 딥슬립으로 들어간다 (RESET 으로 복귀)
  *
  * 설정은 config.h 한 파일에 모여 있다 (WiFi, API 키, 프롬프트, 스타일 표).
  *
@@ -17,6 +18,7 @@
  *   build_opt.h    LVGL 이미지 변환기 출력(.c)을 무수정으로 컴파일하기 위한 플래그
  *   app_style.*    스타일 표 접근자
  *   app_ai.*       WiFi + HTTPS + base64 + 응답 스캔 (별도 태스크)
+ *   bsp_power.*    전원 끄기(딥슬립) / 자동 절전
  *   bsp_spi.*      LCD/SD가 공유하는 FSPI 버스 + 뮤텍스
  *   bsp_display.*  ST7789 + CST816D 터치 + LVGL 포팅
  *   app_camera.*   카메라 초기화 / 회전·크롭 / JPEG 인코딩
@@ -43,6 +45,7 @@
 
 #include "bsp_spi.h"
 #include "bsp_display.h"
+#include "bsp_power.h"
 #include "app_camera.h"
 #include "app_storage.h"
 #include "app_style.h"
@@ -54,6 +57,13 @@ void setup() {
   Serial.begin(115200);
   delay(100);
   Serial.println("\n=== ESP32-S3 Camera & Gallery ===");
+
+  /*
+   * 0) 전원 모듈 - 반드시 화면보다 먼저다.
+   *    딥슬립에서 깬 직후에는 백라이트와 카메라 PWDN 핀이 잠긴 채라,
+   *    여기서 풀어주지 않으면 화면이 켜지지 않는다.
+   */
+  bsp_power_init();
 
   /* 1) LCD + 터치 + LVGL (SPI 버스를 먼저 잡는 쪽이 LCD 드라이버다) */
   bsp_display_init();

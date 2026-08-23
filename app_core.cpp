@@ -5,6 +5,7 @@
 #include "app_style.h"
 #include "app_ai.h"
 #include "bsp_display.h"
+#include "bsp_power.h"
 #include <WiFi.h>
 
 typedef enum { MODE_PREVIEW = 0, MODE_GALLERY } app_mode_t;
@@ -35,6 +36,13 @@ static void set_status(const char *text) {
   }
 }
 
+static void toast(const char *text, uint32_t ms) {
+  if (lvgl_lock(-1)) {
+    ui_toast(text, ms);
+    lvgl_unlock();
+  }
+}
+
 static void release_held_fb(void) {
   app_camera_return_frame(&s_held);
 }
@@ -42,7 +50,7 @@ static void release_held_fb(void) {
 static void report_idle_status(void) {
   char buf[96];
   char sd[32];
-  char net[24];
+  char net[40];  /* WiFi 아이콘 + SSID 12자 + RSSI */
 
   if (storage_is_ready()) {
     snprintf(sd, sizeof(sd), LV_SYMBOL_SD_CARD " %luMB " LV_SYMBOL_IMAGE " %d",
@@ -52,13 +60,33 @@ static void report_idle_status(void) {
   }
 
   if (app_ai_is_online()) {
-    snprintf(net, sizeof(net), LV_SYMBOL_WIFI " %ddBm", app_ai_rssi());
+    /* 어느 AP 에 붙었는지가 폴백이 있는 지금은 더 중요하다 (이름이 길면 잘라 쓴다) */
+    snprintf(net, sizeof(net), LV_SYMBOL_WIFI " %.12s %ddBm", app_ai_ssid(), app_ai_rssi());
   } else {
     snprintf(net, sizeof(net), LV_SYMBOL_WARNING " No WiFi");
   }
 
   snprintf(buf, sizeof(buf), "%s\n%s  %s", sd, app_style_get(app_style_selected())->label, net);
-  set_status(buf);
+
+  /*
+   * 상단 배너는 "지금 문제가 있다" 일 때만 띄운다.
+   * 평상시 정보는 정보 패널(i 버튼) 안에만 두어 프리뷰를 가리지 않는다.
+   */
+  const char *problem = NULL;
+  if (!app_camera_is_ready()) {
+    problem = LV_SYMBOL_WARNING " Camera failed";
+  } else if (!storage_is_ready()) {
+    problem = LV_SYMBOL_WARNING " No SD card";
+  } else if (app_style_uses_ai(app_style_selected()) && !app_ai_is_online()) {
+    /* AI 스타일이 아닐 때의 WiFi 없음은 문제가 아니다 */
+    problem = LV_SYMBOL_WARNING " No WiFi";
+  }
+
+  if (lvgl_lock(-1)) {
+    ui_set_status(buf);
+    ui_alert(problem);
+    lvgl_unlock();
+  }
 }
 
 /*
@@ -171,7 +199,7 @@ static void handle_capture(void) {
   uint8_t *jpg = NULL;
   size_t len = 0;
   if (!app_camera_capture_jpeg(&jpg, &len)) {
-    set_status(LV_SYMBOL_WARNING " Capture failed");
+    toast(LV_SYMBOL_WARNING " Capture failed", 3000);
     return;
   }
 
@@ -179,16 +207,22 @@ static void handle_capture(void) {
   const bool saved = storage_save_jpeg(jpg, len, name, sizeof(name));
   if (!saved) {
     app_camera_free_jpeg(jpg);
-    set_status(LV_SYMBOL_WARNING " SD write failed");
+    toast(LV_SYMBOL_WARNING " SD write failed", 3000);
     return;
   }
+
+  /*
+   * 셔터를 눌렀으면 뭔가 반응이 있어야 한다. 정보 패널은 평소에 숨어 있으므로
+   * 저장 결과는 짧은 토스트로 알린다 (프리뷰를 오래 가리지 않게 1.5초).
+   */
+  char saved_msg[64];
+  snprintf(saved_msg, sizeof(saved_msg), LV_SYMBOL_OK " %s (%uKB)", name, (unsigned)(len / 1024));
+  toast(saved_msg, 1500);
 
   const int style = app_style_selected();
   if (!app_style_uses_ai(style)) {
     app_camera_free_jpeg(jpg);
-    char buf[64];
-    snprintf(buf, sizeof(buf), LV_SYMBOL_OK " %s (%uKB)", name, (unsigned)(len / 1024));
-    set_status(buf);
+    set_status(saved_msg);
     return;
   }
 
@@ -208,7 +242,7 @@ static void handle_capture(void) {
   if (lvgl_lock(-1)) {
     char b[48];
     snprintf(b, sizeof(b), "AI %d  %s", app_ai_pending(), name);
-    ui_banner_update(b);
+    ui_set_ai_text(b);
     lvgl_unlock();
   }
   Serial.printf("[APP] queued %s for AI (style %d)\n", name, style);
@@ -240,11 +274,11 @@ static void handle_ai_result(int slot) {
   if (lvgl_lock(-1)) {
     ui_toast(msg, 3500);
     if (app_ai_pending() == 0) {
-      ui_banner_hide();
+      ui_set_ai_text("");
     } else {
       char b[32];
       snprintf(b, sizeof(b), "AI %d left", app_ai_pending());
-      ui_banner_update(b);
+      ui_set_ai_text(b);
     }
     lvgl_unlock();
   }
@@ -374,6 +408,7 @@ static void handle_request(app_req_t req, int32_t arg) {
     case APP_REQ_PHOTO_NEXT:    if (s_mode == MODE_GALLERY) show_photo(s_index + 1); break;
     case APP_REQ_PHOTO_DELETE:  handle_delete(); break;
     case APP_REQ_STYLE_CHANGED: report_idle_status(); break;
+    case APP_REQ_STATUS_REFRESH: report_idle_status(); break;
     case APP_REQ_AI_RESULT:     handle_ai_result((int)arg); break;
     default: break;
   }
@@ -388,6 +423,10 @@ static void app_core_task(void *arg) {
   bool last_online = app_ai_is_online();
 
   for (;;) {
+    /* 전원 버튼 / 자동 절전 판정. 별도 태스크를 두지 않고 이 루프에 얹는다
+     * (프리뷰 중 약 80ms, 갤러리에서 200ms 주기 - 롱프레스 판정에 충분하다) */
+    bsp_power_poll();
+
     app_msg_t msg;
     /* 프리뷰 중에는 논블로킹, 갤러리에서는 요청이 올 때까지 대기 */
     const TickType_t wait = (s_mode == MODE_PREVIEW) ? 0 : pdMS_TO_TICKS(200);
@@ -403,12 +442,9 @@ static void app_core_task(void *arg) {
       const bool online = app_ai_is_online();
       if (online != last_online) {
         last_online = online;
-        if (online) {
-          Serial.printf("[WIFI] connected %s (%d dBm)\n",
-                        WiFi.localIP().toString().c_str(), app_ai_rssi());
-        } else {
-          Serial.println("[WIFI] disconnected");
-        }
+        /* 접속 로그는 SSID 까지 아는 app_ai 가 남긴다. 여기서는 끊김만 알린다
+         * (이 감시의 본래 목적은 로그가 아니라 상태 표시 갱신이다) */
+        if (!online) Serial.println("[WIFI] disconnected");
         if (s_mode == MODE_PREVIEW) report_idle_status();
       }
     }

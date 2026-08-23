@@ -45,6 +45,15 @@ void bsp_display_run(void);
 /* 백라이트 밝기 0~100% */
 void bsp_display_set_backlight(uint8_t percent);
 
+/* 현재 백라이트 밝기. 절전으로 어둡게 한 뒤 원래 값으로 되돌릴 때 쓴다 */
+uint8_t bsp_display_get_backlight(void);
+
+/*
+ * 딥슬립 직전 화면 정리 - 백라이트 소등 + 패널 슬립 + BL 핀 고정.
+ * 호출자가 lvgl_lock 을 쥔 채로 부를 것 (이 뒤로 LVGL 이 그리면 안 된다).
+ */
+void bsp_display_sleep(void);
+
 /*
  * LVGL API는 스레드 안전하지 않다. LVGL 태스크 밖에서 lv_* 를 호출할 때는
  * 반드시 이 락을 잡을 것.

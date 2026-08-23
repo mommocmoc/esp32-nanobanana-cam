@@ -51,6 +51,12 @@
 bool app_camera_init(void);
 bool app_camera_is_ready(void);
 
+/*
+ * 딥슬립 직전 카메라를 내린다 - 드라이버 해제 + 센서 파워다운 고정.
+ * 이 뒤로는 app_camera_init() 을 다시 부르기 전까지 프레임을 얻을 수 없다.
+ */
+void app_camera_sleep(void);
+
 /* 회전/크롭까지 끝나 화면에 바로 그릴 수 있는 프레임 */
 typedef struct {
   uint8_t *data;    /* RGB565, CAM_OUT_WIDTH x CAM_OUT_HEIGHT */

@@ -81,6 +81,16 @@ bool storage_init(void) {
   return true;
 }
 
+void storage_deinit(void) {
+  if (!s_ready) return;
+  if (bsp_spi_lock(-1)) {
+    SD.end();
+    bsp_spi_unlock();
+  }
+  s_ready = false;
+  Serial.println("[SD] unmounted");
+}
+
 bool storage_ensure_ready(void) {
   if (s_ready) return true;
   if (!mount_sd()) return false;

@@ -15,7 +15,8 @@ typedef enum {
   APP_REQ_PHOTO_PREV,    /* 이전 사진 */
   APP_REQ_PHOTO_NEXT,    /* 다음 사진 */
   APP_REQ_PHOTO_DELETE,  /* 현재 사진 삭제 (UI 에서 확인을 받은 뒤에만 보낸다) */
-  APP_REQ_STYLE_CHANGED, /* 스타일 버튼을 눌렀다 (상태줄 갱신용) */
+  APP_REQ_STYLE_CHANGED, /* 스타일 버튼을 눌렀다 (상태 갱신용) */
+  APP_REQ_STATUS_REFRESH,/* 정보 패널을 열기 직전 - 내용을 새로 채운다 */
   APP_REQ_AI_RESULT,     /* AI 변환 완료 (arg = 슬롯 번호) - app_ai 태스크가 보낸다 */
 } app_req_t;
 

@@ -17,6 +17,20 @@
 #include <Arduino.h>
 #include "app_storage.h"  /* PHOTO_NAME_LEN */
 
+/*
+ * WiFi 접속 후보. config.h 의 표에서 위에서부터 순서대로 시도한다.
+ * (교육장 WiFi 가 안 되면 핸드폰 핫스팟으로 자동으로 넘어가라고 만든 것)
+ */
+#define WIFI_AP_MAX 4
+
+typedef struct {
+  const char *ssid;
+  const char *pass;
+} wifi_ap_t;
+
+extern const wifi_ap_t wifi_ap_table[];
+extern const int wifi_ap_table_count;
+
 typedef enum {
   AI_OK = 0,
   AI_ERR_NO_WIFI,
@@ -48,6 +62,9 @@ void app_ai_run(void);    /* app_ai 태스크 시작 */
 
 bool app_ai_is_online(void);
 int  app_ai_rssi(void);
+
+/* 현재 붙어 있는 AP 이름. 접속 전이면 빈 문자열 (상태줄 표시용) */
+const char *app_ai_ssid(void);
 int  app_ai_pending(void);  /* 대기 + 진행 중 작업 수 (배너 표시용) */
 
 /*

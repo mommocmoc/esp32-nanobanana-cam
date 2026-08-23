@@ -1,4 +1,6 @@
 #include "app_ai.h"
+
+#define WIFI_AP_TABLE_OWNER  /* config.h 의 AP 표 실체를 이 파일이 갖는다 */
 #include "config.h"
 #include "app_style.h"
 #include "app_core.h"
@@ -85,7 +87,8 @@ static void ai_boost_end(void) {
 /* ---------------- 진행 표시 ---------------- */
 
 /*
- * 배너 갱신. lvgl_lock 을 '타임아웃과 함께' 잡는다.
+ * 진행 상황 갱신 (정보 패널 안에만 보인다 - 화면을 가리지 않기 위해).
+ * lvgl_lock 을 '타임아웃과 함께' 잡는다.
  * 화면이 flush 중이라 락을 못 잡으면 그냥 건너뛴다 - 표시 하나 때문에
  * 소켓 수신이 지연되면 안 되기 때문이다.
  */
@@ -97,38 +100,97 @@ static void banner(const char *fmt, ...) {
   va_end(ap);
 
   if (lvgl_lock(20)) {
-    ui_banner_update(buf);
+    ui_set_ai_text(buf);
     lvgl_unlock();
   }
 }
 
 /* ---------------- WiFi ---------------- */
 
+/* 상태줄에 쓰려고 붙은 AP 이름을 들고 있는다 (WiFi.SSID() 는 String 이라 매번 할당한다) */
+static char s_ssid[33] = { 0 };
+
 bool app_ai_is_online(void) {
   return WiFi.status() == WL_CONNECTED;
+}
+
+const char *app_ai_ssid(void) {
+  return app_ai_is_online() ? s_ssid : "";
 }
 
 int app_ai_rssi(void) {
   return WiFi.RSSI();
 }
 
-static bool ensure_wifi(uint32_t wait_ms) {
-  if (WiFi.status() == WL_CONNECTED) return true;
+/*
+ * 마지막으로 붙었던 AP 번호. RTC 메모리라 딥슬립을 거쳐도 남는다.
+ * 그래서 전원을 껐다 켜도 쓰던 곳에 바로 붙고, 없는 AP 를 먼저 8초씩
+ * 기다리는 일이 생기지 않는다. (전원을 완전히 뽑으면 0 으로 돌아간다)
+ */
+RTC_DATA_ATTR static int s_last_ap = 0;
 
-  /* 이미 접속 시도 중이면 다시 begin 하지 않는다 (드라이버가 경고를 낸다) */
-  if (WiFi.status() != WL_IDLE_STATUS && WiFi.status() != WL_DISCONNECTED) {
-    WiFi.begin(WIFI_SSID, WIFI_PASS);
-  }
-  const uint32_t deadline = millis() + wait_ms;
+/* 표에서 실제로 쓸 수 있는 줄 수 */
+static int wifi_ap_count(void) {
+  int n = wifi_ap_table_count;
+  if (n > WIFI_AP_MAX) n = WIFI_AP_MAX;
+  return n;
+}
+
+static bool wifi_ap_usable(int idx) {
+  return wifi_ap_table[idx].ssid != NULL && wifi_ap_table[idx].ssid[0] != 0;
+}
+
+/* AP 한 곳에 try_ms 동안 붙어 본다 */
+static bool wifi_try_ap(int idx, uint32_t try_ms) {
+  if (!wifi_ap_usable(idx)) return false;
+
+  const wifi_ap_t *ap = &wifi_ap_table[idx];
+  Serial.printf("[WIFI] trying \"%s\" (%.1fs)\n", ap->ssid, try_ms / 1000.0f);
+  banner("WiFi: %s", ap->ssid);
+
+  /* 다른 AP 로 갈아타려면 이전 시도를 확실히 끊어야 한다 */
+  WiFi.disconnect(false, false);
+  vTaskDelay(pdMS_TO_TICKS(100));
+  WiFi.begin(ap->ssid, ap->pass);
+
+  const uint32_t deadline = millis() + try_ms;
   while ((int32_t)(millis() - deadline) < 0) {
     if (WiFi.status() == WL_CONNECTED) {
-      WiFi.setSleep(false);  /* 접속 후 다시 확인 - 접속 과정에서 되살아나는 경우가 있다 */
-      Serial.printf("[WIFI] connected %s (%d dBm)\n",
+      WiFi.setSleep(false);  /* 접속 과정에서 모뎀 슬립이 되살아나는 경우가 있다 */
+      s_last_ap = idx;
+      snprintf(s_ssid, sizeof(s_ssid), "%s", ap->ssid);
+      Serial.printf("[WIFI] connected \"%s\" %s (%d dBm)\n", ap->ssid,
                     WiFi.localIP().toString().c_str(), WiFi.RSSI());
       return true;
     }
     vTaskDelay(pdMS_TO_TICKS(100));
   }
+  Serial.printf("[WIFI] \"%s\" failed (status %d)\n", ap->ssid, (int)WiFi.status());
+  return false;
+}
+
+/*
+ * 표에 적힌 AP 를 마지막 성공 지점부터 한 바퀴 돈다.
+ * wait_ms 는 전체 예산이고, AP 하나당 WIFI_AP_TRY_MS 를 넘기지 않는다.
+ */
+static bool ensure_wifi(uint32_t wait_ms) {
+  if (WiFi.status() == WL_CONNECTED) return true;
+
+  const int n = wifi_ap_count();
+  if (n <= 0) return false;
+  if (s_last_ap < 0 || s_last_ap >= n) s_last_ap = 0;
+
+  const uint32_t deadline = millis() + wait_ms;
+  for (int i = 0; i < n; i++) {
+    const int32_t remain = (int32_t)(deadline - millis());
+    if (remain <= 0) break;
+
+    uint32_t try_ms = (uint32_t)remain;
+    if (try_ms > WIFI_AP_TRY_MS) try_ms = WIFI_AP_TRY_MS;
+
+    if (wifi_try_ap((s_last_ap + i) % n, try_ms)) return true;
+  }
+  s_ssid[0] = 0;
   return false;
 }
 
@@ -843,6 +905,14 @@ static void run_selftest(void) {
 
 static void ai_task(void *arg) {
   LV_UNUSED(arg);
+
+  /*
+   * 부팅 직후 한 번은 표를 끝까지 돌아본다.
+   * app_ai_init() 은 1순위만 걸어두고 나오므로, 그 AP 가 없는 자리에서는
+   * 여기서 다음 줄로 넘어가야 촬영 전에 미리 붙어 있게 된다.
+   */
+  ensure_wifi(AI_WIFI_WAIT_MS);
+
 #if AI_SELFTEST
   run_selftest();
 #endif
@@ -880,8 +950,24 @@ void app_ai_init(void) {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);  /* 모뎀 슬립은 왕복 지연을 크게 늘린다 */
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  Serial.printf("[WIFI] connecting to %s ...\n", WIFI_SSID);
+
+  /*
+   * 여기서는 begin() 을 부르지 않는다. 접속은 ai 태스크가 표를 돌며 전담한다.
+   * (여기서 미리 걸어두면 태스크가 곧바로 같은 AP 에 다시 begin() 을 걸게 되고,
+   *  드라이버가 "sta is connecting, cannot set config" 에러를 뱉는다)
+   */
+  const int n = wifi_ap_count();
+  if (s_last_ap < 0 || s_last_ap >= n) s_last_ap = 0;
+
+  int usable = 0;
+  for (int i = 0; i < n; i++) {
+    if (wifi_ap_usable(i)) usable++;
+  }
+  if (usable > 0) {
+    Serial.printf("[WIFI] %d AP(s) configured\n", usable);
+  } else {
+    Serial.println("[WIFI] no AP configured - config.h 의 wifi_ap_table 을 채우세요");
+  }
 }
 
 void app_ai_run(void) {

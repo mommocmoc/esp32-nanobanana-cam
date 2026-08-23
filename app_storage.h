@@ -24,6 +24,9 @@ typedef struct {
 bool storage_init(void);
 bool storage_is_ready(void);
 
+/* 딥슬립 직전 SD 를 내린다 (카드 전원은 그대로지만 파일시스템은 정리된다) */
+void storage_deinit(void);
+
 /*
  * 마운트가 안 된 상태면 한 번 더 시도한다.
  * 부팅 직후 일시적으로 실패했거나, 카드를 나중에 꽂은 경우를 위해
