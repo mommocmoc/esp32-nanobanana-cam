@@ -7,6 +7,7 @@
 |---|---|---|---|
 | lvgl | 8.4.0 | MIT | O |
 | GFX Library for Arduino | 1.6.7 | BSD (Adafruit 파생) | O |
+| OneButton | 2.6.1 | BSD-3-Clause | O |
 | bsp_cst816 (터치) | - | 명시 없음 | **X - 직접 받으세요** |
 
 ## bsp_cst816 은 직접 받아야 합니다
@@ -23,7 +24,7 @@
 
 ## 설치
 
-동봉된 2개는 스크립트로 설치합니다 (bsp_cst816 은 위 안내대로 직접 넣으세요).
+동봉된 3개는 스크립트로 설치합니다 (bsp_cst816 은 위 안내대로 직접 넣으세요).
 
 **macOS / Linux** — 저장소 폴더에서:
 

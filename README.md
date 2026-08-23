@@ -30,7 +30,7 @@ https://espressif.github.io/arduino-esp32/package_esp32_index.json
 
 ### 2. 라이브러리 설치 (저장소에 들어 있습니다)
 
-라이브러리 3개가 필요합니다. 그중 **2개는 검증된 버전으로 `libraries/` 에 동봉**돼 있고,
+라이브러리 4개가 필요합니다. 그중 **3개는 검증된 버전으로 `libraries/` 에 동봉**돼 있고,
 터치 드라이버 1개만 직접 받으시면 됩니다.
 
 **macOS / Linux**
@@ -55,6 +55,7 @@ https://espressif.github.io/arduino-esp32/package_esp32_index.json
 |---|---|---|
 | lvgl | **8.4.0** | 9.x 는 호환되지 않습니다. 이미 9.x 가 깔려 있으면 설치 스크립트가 `.backup` 으로 밀어냅니다 |
 | GFX Library for Arduino | **1.6.7** | 1.5.0 은 ESP32 코어 3.x 에서 컴파일되지 않습니다 |
+| OneButton | 2.6.1 | BOOT 버튼 길게 누르기(전원 끄기) 처리 |
 | bsp_cst816 | - | **직접 받아야 합니다** (아래 참고) |
 
 **bsp_cst816 (터치 드라이버)** 는 라이선스가 명시돼 있지 않아 동봉하지 않았습니다.
