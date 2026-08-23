@@ -1,4 +1,12 @@
 #include "bsp_power.h"
+/*
+ * config.h 가 없으면 여기서 멈춥니다.
+ * 이 폴더의 config.h.example 을 복사해 config.h 로 이름을 바꾼 뒤
+ * WiFi 정보와 API 키를 채우세요.  (cp config.h.example config.h)
+ */
+#if !__has_include("config.h")
+#error "config.h 가 없습니다. config.h.example 을 복사해 config.h 로 만든 뒤 WiFi/API 키를 채우세요."
+#endif
 #include "config.h"
 #include "bsp_display.h"
 #include "app_camera.h"

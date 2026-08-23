@@ -5,6 +5,14 @@
  * (다른 파일이 config.h 를 include 해도 매크로만 가져가고 배열은 중복 정의되지 않는다)
  */
 #define AI_STYLE_TABLE_OWNER
+/*
+ * config.h 가 없으면 여기서 멈춥니다.
+ * 이 폴더의 config.h.example 을 복사해 config.h 로 이름을 바꾼 뒤
+ * WiFi 정보와 API 키를 채우세요.  (cp config.h.example config.h)
+ */
+#if !__has_include("config.h")
+#error "config.h 가 없습니다. config.h.example 을 복사해 config.h 로 만든 뒤 WiFi/API 키를 채우세요."
+#endif
 #include "config.h"
 
 /* LVGL 콜백(화면 태스크)에서 쓰고 app_core 태스크에서 읽는다.
