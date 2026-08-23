@@ -13,7 +13,7 @@ else
 fi
 
 echo "설치 위치: $DEST"
-for LIB in lvgl GFX_Library_for_Arduino bsp_cst816; do
+for LIB in lvgl GFX_Library_for_Arduino; do
   if [ -d "$DEST/$LIB" ]; then
     echo "  [백업] $LIB -> $LIB.backup"
     rm -rf "$DEST/$LIB.backup"
