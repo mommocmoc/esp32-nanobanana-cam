@@ -1,5 +1,32 @@
 # esp32-nanobanana-cam
 
+A palm-sized ESP32 camera that takes a photo and restyles it with **Google Gemini Nano Banana**. The original and the restyled image are saved side by side on the SD card, and you can flip through them on the device.
+
+**Change one line of the prompt and the whole art style changes.** It was built as a workshop example that participants can experiment with themselves.
+
+## Features
+
+- Capture a photo on a 2-inch touch LCD camera and send it to Gemini for restyling.
+- Choose an art style on the device; styles are defined by editable prompts.
+- Keep shooting while a previous photo is being transformed.
+- Store originals and results side by side on a MicroSD card and browse them on the device.
+
+## Hardware
+
+| Part | Notes |
+|---|---|
+| Waveshare ESP32-S3-Touch-LCD-2 | 2.0-inch touch LCD, 8MB PSRAM |
+| OV5640 or OV2640 camera module | 24-pin FPC |
+| MicroSD card | FAT32 |
+| 2.4GHz Wi-Fi | ESP32 does not support 5GHz |
+| Gemini API key | Free from [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+
+Built with Arduino (ESP32 core 3.3.11+) and LVGL 8.4.0. Setup steps, controls, measured performance, and troubleshooting are in Korean below.
+
+---
+
+## 한국어 설명
+
 손바닥만 한 ESP32 카메라로 사진을 찍으면, **Google Gemini 나노바나나 2 라이트**가
 지정한 화풍으로 바꿔 줍니다. 원본과 변환본이 SD 카드에 나란히 저장되고
 기기 안에서 바로 넘겨 볼 수 있습니다.
